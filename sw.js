@@ -1,5 +1,5 @@
 // Keeps the app working offline. Always tries for the newest version first.
-const CACHE = "workout-log-v4";
+const CACHE = "workout-log-v5";
 const FILES = ["./", "index.html", "icon.png", "manifest.json"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("workout-log-") && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
