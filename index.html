@@ -98,6 +98,13 @@ main{max-width:480px;margin:0 auto;padding:calc(20px + var(--top)) 20px 0}
 .play svg{width:17px;height:17px}
 .play:active{background:rgb(220 202 163/.1)}
 
+.miles{width:100%;border-collapse:collapse;text-align:right}
+.miles thead th{font-size:14.5px;font-weight:400;color:var(--steel);padding:0 0 4px}
+.miles tbody th{text-align:left;font-weight:500;font-size:18px;padding-right:10px}
+.miles tbody td{font-size:32px;font-weight:300;line-height:1.15;padding:5px 0 5px 8px}
+.miles tbody td:last-child{color:var(--gold)}
+.miles tbody tr+tr>*{border-top:1px solid var(--line)}
+
 /* calendar */
 .seg{display:flex;background:rgb(0 0 0/.3);border:1px solid var(--edge);border-radius:16px;padding:3px}
 .seg button{padding:0 17px;height:40px;border-radius:12px;font-weight:500;font-size:16px;color:var(--steel)}
@@ -188,6 +195,9 @@ dialog[open]{animation:up .28s cubic-bezier(.2,.85,.3,1)}
 .row{display:flex;gap:12px;margin-bottom:22px}
 .field{flex:1;min-width:0;margin-bottom:20px}
 .row .field{margin:0}
+.row.wrap{flex-wrap:wrap}
+.row.wrap .field{min-width:92px}
+#far .msg{margin-top:-8px}
 .field input{width:100%;height:52px;border-radius:14px;border:1px solid var(--line);background:rgb(0 0 0/.28);padding:0 16px;font-size:18px}
 .field input::placeholder{color:var(--steel-dim)}
 .acts{display:grid;gap:8px;margin-top:4px}
@@ -286,8 +296,21 @@ function cleanLog(r) {
   return { who:r.who, date:r.date, type:r.type,
     tags: Array.isArray(r.tags) ? r.tags.filter(t => typeof t === "string").slice(0, 12).map(t => t.slice(0, 30)) : [],
     text: typeof r.text === "string" ? r.text.slice(0, 60) : "", miles: n(r.miles), mins: n(r.mins),
-    effort: EFFORT.includes(r.effort) ? r.effort : "" };
+    effort: EFFORT.includes(r.effort) ? r.effort : "", ...(far(r.dist) && { dist: far(r.dist) }) };
 }
+/* Miles by kind, such as {Run: 3, Bike: 10}, so a run and a ride on the same day stay separate. "miles" is the day's total. */
+const FAR = ["Run","Bike","Row","Swim","Walk"];
+const r2 = n => Math.round(n * 100) / 100;
+const sum = d => r2(Object.values(d || {}).reduce((a, b) => a + b, 0));
+function far(d) { const o = {}; if (d && typeof d === "object") for (const k of FAR) if (typeof d[k] === "number" && isFinite(d[k]) && d[k] > 0) o[k] = d[k]; return Object.keys(o).length ? o : null; }
+function milesBy(l) {
+  if (l.type !== "cardio" || !l.miles) return {};
+  if (l.dist && Math.abs(sum(l.dist) - l.miles) < 0.015) return l.dist;
+  const k = ["Run","Bike"].filter(t => l.tags.includes(t));
+  return k.length === 1 ? { [k[0]]: l.miles } : {};
+}
+function milesIn(days, from, to) { const o = { Run: 0, Bike: 0 }; for (const d in days) if (d >= from && d <= to) for (const l of days[d]) { const m = milesBy(l); o.Run += m.Run || 0; o.Bike += m.Bike || 0; } return o; }
+const showMiles = n => n >= 1000 ? Math.round(n).toLocaleString("en-US") : String(Math.round(n * 10) / 10);
 const logId = l => `${l.who}_${l.date}_${l.type}`;
 function allLogs() {
   const m = { ...cloudLogs };
@@ -338,7 +361,8 @@ function sharedStreak(upTo = weekOf(today())) {
   return n;
 }
 function details(l) {
-  return [...l.tags, l.text, l.miles && `${l.miles} mi`, l.mins && `${l.mins} min`, l.effort].filter(Boolean).join(", ");
+  const by = milesBy(l), split = Object.keys(by).length > 1;
+  return [...l.tags.map(t => split && by[t] ? `${t} ${by[t]} mi` : t), l.text, !split && l.miles && `${l.miles} mi`, l.mins && `${l.mins} min`, l.effort].filter(Boolean).join(", ");
 }
 
 /* ---------- saving and syncing ----------
@@ -670,6 +694,13 @@ function hero(days, who) {
   return `<div class="hero">${ring(days, who)}<div class="streak"><b class="num">${s.now}</b><strong>day streak</strong><p>${line}${s.best > s.now ? `<br>Best: ${plural(s.best, "day")}` : ""}</p></div></div>`;
 }
 
+function milesCard(who, days) {
+  const t = today(), w = weekOf(t), cols = [milesIn(days, w, addDays(w, 6)), milesIn(days, t.slice(0, 7), t.slice(0, 7) + "-99"), milesIn(days, t.slice(0, 4), t.slice(0, 4) + "-99")];
+  const kinds = ["Run","Bike"].filter(k => cols.some(c => c[k] > 0));
+  if (!kinds.length) return who === me ? `<section><h2>Miles</h2><div class="card"><p class="soft">Log a run or ride with miles and your weekly, monthly and yearly totals show up here.</p></div></section>` : "";
+  return `<section><h2>Miles</h2><div class="card"><table class="miles"><thead><tr><td></td><th scope="col">Week</th><th scope="col">Month</th><th scope="col">Year</th></tr></thead><tbody>${kinds.map(k => `<tr><th scope="row">${k}</th>${cols.map(c => `<td class="num">${showMiles(c[k])}</td>`).join("")}</tr>`).join("")}</tbody></table></div></section>`;
+}
+
 /* ---------- pages ---------- */
 let tab = "today", calMode = "month", month = {};
 const ym = s => s.slice(0, 7);
@@ -717,7 +748,7 @@ const PAGE = {
     return `<div class="head"><div><h1>${fmt(t, { weekday:"long" })}</h1><p>${fmt(t, { month:"long", day:"numeric" })}</p></div><button class="iconbtn" data-act="settings" aria-label="Settings">${ICON.gear}</button></div>
     ${hero(days, me)}
     <h2>${L.length ? "Logged for today" : "What did you do today?"}</h2>
-    <div class="tiles">${order.map(k => { const l = L.find(l => l.type === k); return `<button class="tile ${k}${l ? " on" : ""}" data-log="${k}" aria-pressed="${!!l}">${plate(k)}<span>${TYPES[k].name.replace("/", "/<wbr>")}${l && details(l) ? `<small>${esc(details(l))}</small>` : l && k !== "rest" ? "<small>Add details</small>" : ""}</span>${l ? `<span class="tick">${ICON.check}</span>` : ""}</button>`; }).join("")}</div>${notes}${songCard(t)}`;
+    <div class="tiles">${order.map(k => { const l = L.find(l => l.type === k); return `<button class="tile ${k}${l ? " on" : ""}" data-log="${k}" aria-pressed="${!!l}">${plate(k)}<span>${TYPES[k].name.replace("/", "/<wbr>")}${l && details(l) ? `<small>${esc(details(l))}</small>` : l && k !== "rest" ? "<small>Add details</small>" : ""}</span>${l ? `<span class="tick">${ICON.check}</span>` : ""}</button>`; }).join("")}</div>${notes}${milesCard(me, days)}${songCard(t)}`;
   },
   cal() {
     const days = byDay(me), s = streaks(days), y = month.year || today().slice(0, 4);
@@ -738,6 +769,7 @@ const PAGE = {
     ${sync === "nokey" || BROKEN.includes(sync) ? `<button class="note warn" data-act="connect" style="margin:16px 0 0"><span><b>${sync === "nokey" ? `Connect to see ${N}` : `Not syncing with ${N}`}</b><span class="soft">${syncText()}</span></span>${ICON.right}</button>` : ""}
     ${hero(days, p)}
     <div class="pair"><p class="big" style="color:inherit;margin:0">${n ? `${n}-week shared streak` : "No shared streak yet"}</p><p>Grows each week you both hit your goal.</p><div class="bars">${bar(me, mine)}${bar(p, days)}</div><button class="btn" data-act="recap" data-w="${w}">See weekly recap</button></div>
+    ${milesCard(p, days)}
     ${list.length ? `<section><h2>Recent workouts</h2><ul class="list">${list.slice(0, 6).map(l => `<li>${plate(l.type)}<span><b>${TYPES[l.type].name}</b>${details(l) ? `<span class="soft">${esc(details(l))}</span>` : ""}</span><span class="when">${nearDate(l.date)}</span></li>`).join("")}</ul></section>` : ""}
     <section>${monthGrid(p, days)}${legend(days, month[p])}</section>`;
   }
@@ -797,25 +829,45 @@ function detailSheet(l, sub) {
   const T = TYPES[l.type], ink = ["lift","cardio"].includes(l.type) ? "#fff" : "#17150f";
   const chips = (k, list) => `<div class="chips">${list.map(x => `<button class="chip" style="--c:var(--${l.type});--ink:${ink}" data-${k}="${x}" aria-pressed="${k === "tag" ? l.tags.includes(x) : l.effort === x}">${x}</button>`).join("")}</div>`;
   const field = (k, label, ph) => `<div class="field"><label for="f-${k}">${label}</label><input id="f-${k}" data-f="${k}" inputmode="${k === "miles" ? "decimal" : k === "mins" ? "numeric" : "text"}" ${k === "text" ? 'maxlength="60"' : 'maxlength="6"'} autocomplete="off" placeholder="${ph}" value="${esc(l[k] ?? "")}"></div>`;
+  /* one Miles box, or one for each when you pick more than one kind */
+  const kinds = () => FAR.filter(k => l.tags.includes(k));
+  const box1 = (k, label, v) => `<div class="field"><label for="f-${k}">${label}</label><input id="f-${k}" data-f="${k}" inputmode="${k === "mins" ? "numeric" : "decimal"}" maxlength="6" autocomplete="off" placeholder="${k === "mins" ? "0" : "0.0"}" value="${v ?? ""}"></div>`;
+  function farRow() {
+    const k = kinds(), many = k.length > 1;
+    return `<div class="row wrap">${many ? k.map(x => box1("mi-" + x, `${x} miles`, l.dist?.[x])).join("") : box1("miles", "Miles", l.miles)}${box1("mins", "Minutes", l.mins)}</div>${l.miles && !l.tags.includes("Run") && !l.tags.includes("Bike") && !k.length ? '<p class="msg">Pick Run or Bike above so these miles count in your totals.</p>' : ""}`;
+  }
+  function refar(before) {             // keep typed miles with the right kind when you change your picks
+    const k = kinds(), was = before.length > 1 ? { ...l.dist } : before.length ? (l.miles ? { [before[0]]: l.miles } : {}) : {}, loose = before.length ? null : l.miles, d = {};
+    for (const x of k) if (was[x]) d[x] = was[x];
+    const only = Object.values(was);
+    if (k.length === 1 && !d[k[0]]) { const v = loose || (only.length === 1 ? only[0] : 0); if (v) d[k[0]] = v; }
+    else if (k.length > 1 && loose) d[k[0]] = loose;
+    l.dist = Object.keys(d).length ? d : undefined;
+    l.miles = k.length ? sum(d) || null : (loose || sum(was) || null);
+  }
+  if (T.miles) { const by = milesBy(l); l.dist = Object.keys(by).length ? { ...by } : undefined; }
   let dirty = null, gone = false;
-  const save = () => { clearTimeout(dirty); dirty = null; if (!gone) saveLog({ ...l, tags: [...l.tags] }); };
+  const save = () => { clearTimeout(dirty); dirty = null; if (!gone) { const { dist, ...rest } = l; saveLog({ ...rest, tags: [...l.tags], ...(far(dist) && { dist: { ...dist } }) }); } };
   sheet(`<header>${plate(l.type)}<div><h2 id="dlgTitle">${T.name}</h2><p role="status">${sub}</p></div></header>
     <fieldset><legend>${T.ask}</legend>${chips("tag", T.tags)}</fieldset>
     ${T.text ? field("text", "Something else?", "Type it here") : ""}
-    ${T.miles || T.mins ? `<div class="row">${T.miles ? field("miles", "Miles", "0.0") : ""}${T.mins ? field("mins", "Minutes", "0") : ""}</div>` : ""}
+    ${T.miles ? `<div id="far">${farRow()}</div>` : T.mins ? `<div class="row">${field("mins", "Minutes", "0")}</div>` : ""}
     ${T.effort ? `<fieldset><legend>How hard was it?</legend>${chips("effort", EFFORT)}</fieldset>` : ""}
     <div class="acts"><button class="btn main" data-x="done">Done</button><button class="btn plain" data-x="remove">Remove this workout</button></div>`, () => { if (dirty) save(); });
   const box = dlg.firstElementChild;
   box.addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
-    if (b.dataset.tag) { const i = l.tags.indexOf(b.dataset.tag); i < 0 ? l.tags.push(b.dataset.tag) : l.tags.splice(i, 1); l.tags.sort((a, c) => T.tags.indexOf(a) - T.tags.indexOf(c)); b.setAttribute("aria-pressed", i < 0); save(); }
+    if (b.dataset.tag) { const was = T.miles ? kinds() : null, i = l.tags.indexOf(b.dataset.tag); i < 0 ? l.tags.push(b.dataset.tag) : l.tags.splice(i, 1); l.tags.sort((a, c) => T.tags.indexOf(a) - T.tags.indexOf(c)); b.setAttribute("aria-pressed", i < 0); if (was) { refar(was); $("#far").innerHTML = farRow(); } save(); }
     else if (b.dataset.effort) { l.effort = l.effort === b.dataset.effort ? "" : b.dataset.effort; box.querySelectorAll("[data-effort]").forEach(x => x.setAttribute("aria-pressed", x.dataset.effort === l.effort)); save(); }
     else if (b.dataset.x === "done") dlg.close();
     else if (b.dataset.x === "remove") { gone = true; clearTimeout(dirty); dirty = null; removeLog(l); dlg.close(); toast(`${T.name} removed`); }
   });
   box.addEventListener("input", e => {
     const k = e.target.dataset.f; if (!k) return;
-    if (k === "text") l.text = e.target.value.trim(); else { const n = parseFloat(e.target.value.replace(",", ".")); l[k] = n > 0 ? (k === "mins" ? Math.round(n) : Math.round(n * 100) / 100) : null; }
+    const n = parseFloat(e.target.value.replace(",", ".")), v = n > 0 ? (k === "mins" ? Math.round(n) : r2(n)) : null;
+    if (k === "text") l.text = e.target.value.trim();
+    else if (k.startsWith("mi-")) { const d = { ...l.dist }, x = k.slice(3); if (v) d[x] = v; else delete d[x]; l.dist = d; l.miles = sum(d) || null; }
+    else { l[k] = v; if (k === "miles") { const x = kinds()[0]; l.dist = x && v ? { [x]: v } : undefined; } }
     clearTimeout(dirty); dirty = setTimeout(save, 500);
   });
 }
@@ -837,11 +889,11 @@ function recapSheet(w) {
   const block = p => {
     const days = byDay(p), g = goalFor(p, w), c = weekCount(days, w), L = weekDays(w).flatMap(d => days[d] || []);
     const cnt = order.filter(t => t !== "rest").map(t => [t, L.filter(l => l.type === t).length]).filter(x => x[1]);
-    const miles = Math.round(L.reduce((a, l) => a + (l.miles || 0), 0) * 10) / 10, rests = L.filter(l => l.type === "rest").length;
+    const mi = milesIn(days, w, addDays(w, 6)), miles = [mi.Run && `${showMiles(mi.Run)} miles run`, mi.Bike && `${showMiles(mi.Bike)} miles biked`].filter(Boolean).join(", "), rests = L.filter(l => l.type === "rest").length;
     const sum = [...cnt.map(([t, n]) => `${n} ${TYPES[t].name}`), rests && plural(rests, "rest day")].filter(Boolean).join(", ");
     return `<div class="who"><div class="top"><h2>${PEOPLE[p]}</h2><span class="${c >= g ? "hit" : ""}">${c >= g ? `Goal hit, ${c} of ${g} days` : `${c} of ${plural(g, "day")}`}</span></div>
       <div class="week">${weekDays(w).map((d, i) => `<div><i class="disc ${active(days[d]) ? "" : days[d] ? "r" : "none"}" style="${active(days[d]) ? `background:${fill(days[d])}` : ""}"></i>${"MTWTFSS"[i]}</div>`).join("")}</div>
-      <p>${sum || "Nothing logged this week"}${miles ? `<br><span class="soft">${miles} miles covered</span>` : ""}</p></div>`;
+      <p>${sum || "Nothing logged this week"}${miles ? `<br><span class="soft">${miles}</span>` : ""}</p></div>`;
   };
   const both = Object.keys(PEOPLE).every(p => weekCount(byDay(p), w) >= goalFor(p, w)), n = sharedStreak(w);
   sheet(`<div class="calnav" style="margin:0 0 18px"><div style="display:block;margin:0"><h2 id="dlgTitle">${w === now ? "This week" : w === addDays(now, -7) ? "Last week" : "Weekly recap"}</h2><p class="soft">${shortDate(w)} to ${shortDate(addDays(w, 6))}</p></div><div><button data-x="w" data-n="-7" aria-label="Previous week">${ICON.left}</button><button data-x="w" data-n="7" aria-label="Next week" ${w >= now ? "disabled" : ""}>${ICON.right}</button></div></div>
